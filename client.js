@@ -1,7 +1,7 @@
 /**
  * Client half of the screenshot bundle.
  *
- * A compact, outline-only camera control in the composer tool row, right next
+ * A compact, outline-only open-scissors control in the composer tool row, right next
  * to the model picker. Clicking it opens a small two-row menu that picks how
  * the capture treats this window:
  *
@@ -428,20 +428,13 @@ window.__ModuleLoader__.load({
               'aria-hidden': 'true',
               style: { display: 'block' },
             },
-            // Outline-only video camera: a rounded body and a flared lens.
-            h('rect', {
-              x: 1.3,
-              y: 4.2,
-              width: 9.2,
-              height: 7.6,
-              rx: 1.5,
-              stroke: 'currentColor',
-              strokeWidth: 1.35,
-            }),
+            // Outline-only open scissors: two ring handles and crossed blades.
+            h('circle', { cx: 3.9, cy: 4.6, r: 2.05, stroke: 'currentColor', strokeWidth: 1.3 }),
+            h('circle', { cx: 3.9, cy: 11.4, r: 2.05, stroke: 'currentColor', strokeWidth: 1.3 }),
             h('path', {
-              d: 'M10.5 7 14.5 4.9v6.2L10.5 9',
+              d: 'M5.36 6.1 14.2 11.5M5.36 9.9 14.2 4.5',
               stroke: 'currentColor',
-              strokeWidth: 1.35,
+              strokeWidth: 1.3,
               strokeLinecap: 'round',
               strokeLinejoin: 'round',
             }),

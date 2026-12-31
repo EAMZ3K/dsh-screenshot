@@ -1,4 +1,4 @@
-﻿// dsh-screenshot native engine: hide the foreground window, freeze the screen,
+// dsh-screenshot native engine: hide the foreground window, freeze the screen,
 // let the user drag a rectangle, restore the window, save the crop as PNG.
 // Compiled on demand by scripts/snip.ps1 (Add-Type), so it must stay
 // C# 5-compatible (no string interpolation, no expression-bodied members).
@@ -295,13 +295,14 @@ public static class DshShot
         private const int ToolArrow = 2;
         private const int ToolPen = 3;
         private const int ToolText = 4;
+        private const int ToolMove = 5;
         private const int ButtonSize = 28;
         private const int ButtonGap = 4;
         private const int SwatchSize = 20;
         private const int SwatchGap = 4;
         private const int GroupGap = 12;
         private const int BarHeight = 28;
-        private const int ToolCount = 5;
+        private const int ToolCount = 6;
         private const int SwatchCount = 5;
         private const int ActionCount = 3;
 
@@ -326,6 +327,10 @@ public static class DshShot
         private int tool = ToolRect;
         private int colorIndex = 0;
         private TextBox activeText;
+        private int selectedIndex = -1;
+        private bool movingAnnotation;
+        private Point moveStart;
+        private Annotation moveOrigin;
 
         public bool Cancelled = true;
         public Rectangle Selection = Rectangle.Empty;
@@ -377,9 +382,9 @@ public static class DshShot
             KeyPreview = true;
             Text = "截图选区";
 
-            string[] toolGlyphs = { "\u25AD", "\u25EF", "\u2197", "\u270E", "T" };
-            string[] toolNames = { "tool-rect", "tool-ellipse", "tool-arrow", "tool-pen", "tool-text" };
-            string[] toolTips = { "矩形", "椭圆 / 画圈", "箭头", "画笔", "文字：点击选区输入，Enter 完成" };
+            string[] toolGlyphs = { "\u25AD", "\u25EF", "\u2197", "\u270E", "T", "\u2725" };
+            string[] toolNames = { "tool-rect", "tool-ellipse", "tool-arrow", "tool-pen", "tool-text", "tool-move" };
+            string[] toolTips = { "矩形", "椭圆 / 画圈", "箭头", "画笔", "文字：点击选区输入，Enter 完成", "移动：选择后拖动已画的图形或文字" };
             for (int i = 0; i < ToolCount; i += 1)
             {
                 int index = i;
@@ -461,6 +466,13 @@ public static class DshShot
         {
             if (activeText != null) CommitText();
             tool = index;
+            if (tool != ToolMove)
+            {
+                selectedIndex = -1;
+                movingAnnotation = false;
+                moveOrigin = null;
+            }
+            Cursor = tool == ToolMove ? Cursors.Default : Cursors.Cross;
             RefreshToolbar();
             Focus();
             Invalidate();
@@ -579,8 +591,246 @@ public static class DshShot
         {
             if (activeText != null) CommitText();
             if (annotations.Count == 0) return;
-            annotations.RemoveAt(annotations.Count - 1);
+            int removed = annotations.Count - 1;
+            annotations.RemoveAt(removed);
+            if (selectedIndex == removed)
+            {
+                selectedIndex = -1;
+                movingAnnotation = false;
+                moveOrigin = null;
+            }
+            else if (selectedIndex > removed)
+            {
+                selectedIndex -= 1;
+            }
             Invalidate();
+        }
+
+        // ---- selecting and moving existing marks ---------------------------------
+
+        private static Annotation CloneAnnotation(Annotation source)
+        {
+            Annotation copy = new Annotation();
+            copy.Kind = source.Kind;
+            copy.From = source.From;
+            copy.To = source.To;
+            copy.Color = source.Color;
+            copy.Width = source.Width;
+            copy.Text = source.Text;
+            if (source.Points != null) copy.Points = new List<Point>(source.Points);
+            return copy;
+        }
+
+        private static void GetArrowHead(Annotation mark, out PointF left, out PointF right)
+        {
+            double angle = Math.Atan2(mark.To.Y - mark.From.Y, mark.To.X - mark.From.X);
+            double headLength = 15.0;
+            double spread = 0.46;
+            left = new PointF(
+                (float)(mark.To.X - headLength * Math.Cos(angle - spread)),
+                (float)(mark.To.Y - headLength * Math.Sin(angle - spread)));
+            right = new PointF(
+                (float)(mark.To.X - headLength * Math.Cos(angle + spread)),
+                (float)(mark.To.Y - headLength * Math.Sin(angle + spread)));
+        }
+
+        /// <summary>Inclusive pixel bounds of one mark, including its stroke width.</summary>
+        private static Rectangle MeasureAnnotation(Annotation mark)
+        {
+            if (mark == null) return Rectangle.Empty;
+            if (mark.Kind == ToolText)
+            {
+                Size measured = TextRenderer.MeasureText(mark.Text ?? string.Empty, TextFont);
+                return new Rectangle(mark.From.X, mark.From.Y, Math.Max(1, measured.Width), Math.Max(1, measured.Height));
+            }
+
+            double minX;
+            double minY;
+            double maxX;
+            double maxY;
+            if (mark.Kind == ToolPen)
+            {
+                if (mark.Points == null || mark.Points.Count == 0) return Rectangle.Empty;
+                minX = maxX = mark.Points[0].X;
+                minY = maxY = mark.Points[0].Y;
+                for (int i = 1; i < mark.Points.Count; i += 1)
+                {
+                    Point point = mark.Points[i];
+                    if (point.X < minX) minX = point.X;
+                    if (point.X > maxX) maxX = point.X;
+                    if (point.Y < minY) minY = point.Y;
+                    if (point.Y > maxY) maxY = point.Y;
+                }
+            }
+            else
+            {
+                minX = Math.Min(mark.From.X, mark.To.X);
+                minY = Math.Min(mark.From.Y, mark.To.Y);
+                maxX = Math.Max(mark.From.X, mark.To.X);
+                maxY = Math.Max(mark.From.Y, mark.To.Y);
+                if (mark.Kind == ToolArrow)
+                {
+                    PointF left;
+                    PointF right;
+                    GetArrowHead(mark, out left, out right);
+                    minX = Math.Min(minX, Math.Min(left.X, right.X));
+                    minY = Math.Min(minY, Math.Min(left.Y, right.Y));
+                    maxX = Math.Max(maxX, Math.Max(left.X, right.X));
+                    maxY = Math.Max(maxY, Math.Max(left.Y, right.Y));
+                }
+            }
+
+            int pad = (int)Math.Ceiling(mark.Width / 2f) + 1;
+            int leftEdge = (int)Math.Floor(minX) - pad;
+            int topEdge = (int)Math.Floor(minY) - pad;
+            int rightEdge = (int)Math.Ceiling(maxX) + pad;
+            int bottomEdge = (int)Math.Ceiling(maxY) + pad;
+            return new Rectangle(leftEdge, topEdge, Math.Max(1, rightEdge - leftEdge + 1), Math.Max(1, bottomEdge - topEdge + 1));
+        }
+
+        private static double DistanceToSegment(Point point, Point a, Point b)
+        {
+            double dx = b.X - a.X;
+            double dy = b.Y - a.Y;
+            double lengthSquared = dx * dx + dy * dy;
+            if (lengthSquared < 0.0001)
+            {
+                return Math.Sqrt((double)(point.X - a.X) * (point.X - a.X) + (double)(point.Y - a.Y) * (point.Y - a.Y));
+            }
+            double along = ((point.X - a.X) * dx + (point.Y - a.Y) * dy) / lengthSquared;
+            if (along < 0.0) along = 0.0;
+            if (along > 1.0) along = 1.0;
+            double nearestX = a.X + along * dx;
+            double nearestY = a.Y + along * dy;
+            double nearDx = point.X - nearestX;
+            double nearDy = point.Y - nearestY;
+            return Math.Sqrt(nearDx * nearDx + nearDy * nearDy);
+        }
+
+        /// <summary>True when the pointer touches this mark's outline/text, or (second pass) a shape's interior.</summary>
+        private static bool HitAnnotation(Annotation mark, Point point, bool interiorPass)
+        {
+            if (mark.Kind == ToolText)
+            {
+                if (interiorPass) return false;
+                Rectangle textBox = Rectangle.Inflate(MeasureAnnotation(mark), 4, 4);
+                return textBox.Contains(point);
+            }
+
+            if (mark.Kind == ToolRect)
+            {
+                Rectangle box = Normalize(mark.From, mark.To);
+                if (box.Width < 1 || box.Height < 1) return false;
+                if (interiorPass) return box.Contains(point);
+                double tol = Math.Max(6.0, mark.Width / 2.0 + 3.0);
+                if (point.X < box.Left - tol || point.X > box.Right + tol || point.Y < box.Top - tol || point.Y > box.Bottom + tol) return false;
+                Point topLeft = new Point(box.Left, box.Top);
+                Point topRight = new Point(box.Right, box.Top);
+                Point bottomRight = new Point(box.Right, box.Bottom);
+                Point bottomLeft = new Point(box.Left, box.Bottom);
+                return DistanceToSegment(point, topLeft, topRight) <= tol
+                    || DistanceToSegment(point, topRight, bottomRight) <= tol
+                    || DistanceToSegment(point, bottomRight, bottomLeft) <= tol
+                    || DistanceToSegment(point, bottomLeft, topLeft) <= tol;
+            }
+
+            if (mark.Kind == ToolEllipse)
+            {
+                Rectangle box = Normalize(mark.From, mark.To);
+                if (box.Width < 1 || box.Height < 1) return false;
+                double rx = box.Width / 2.0;
+                double ry = box.Height / 2.0;
+                double dx = point.X - (box.Left + rx);
+                double dy = point.Y - (box.Top + ry);
+                double radius = Math.Sqrt(dx * dx / (rx * rx) + dy * dy / (ry * ry));
+                if (interiorPass) return radius <= 1.0;
+                double tol = Math.Max(6.0, mark.Width / 2.0 + 3.0);
+                if (radius < 0.0001) return tol >= Math.Min(rx, ry);
+                double boundaryDx = dx / radius;
+                double boundaryDy = dy / radius;
+                double gapX = dx - boundaryDx;
+                double gapY = dy - boundaryDy;
+                return Math.Sqrt(gapX * gapX + gapY * gapY) <= tol;
+            }
+
+            if (interiorPass) return false;
+            double strokeTol = Math.Max(5.5, mark.Width / 2.0 + 4.0);
+            if (mark.Kind == ToolArrow)
+            {
+                if (DistanceToSegment(point, mark.From, mark.To) <= strokeTol) return true;
+                PointF left;
+                PointF right;
+                GetArrowHead(mark, out left, out right);
+                return DistanceToSegment(point, mark.To, Point.Round(left)) <= strokeTol
+                    || DistanceToSegment(point, mark.To, Point.Round(right)) <= strokeTol;
+            }
+            if (mark.Points == null || mark.Points.Count < 2) return false;
+            for (int i = 1; i < mark.Points.Count; i += 1)
+            {
+                if (DistanceToSegment(point, mark.Points[i - 1], mark.Points[i]) <= strokeTol) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Topmost mark at the point. Visible strokes/text win over transparent interiors.</summary>
+        private int HitTestAnnotation(Point point)
+        {
+            for (int i = annotations.Count - 1; i >= 0; i -= 1)
+            {
+                if (HitAnnotation(annotations[i], point, false)) return i;
+            }
+            for (int i = annotations.Count - 1; i >= 0; i -= 1)
+            {
+                if (HitAnnotation(annotations[i], point, true)) return i;
+            }
+            return -1;
+        }
+
+        private void MoveSelectedAnnotation(Point target)
+        {
+            if (!movingAnnotation || moveOrigin == null || selectedIndex < 0 || selectedIndex >= annotations.Count) return;
+            Rectangle bounds = MeasureAnnotation(moveOrigin);
+            int dx = target.X - moveStart.X;
+            int dy = target.Y - moveStart.Y;
+            int minDx = Selection.Left - bounds.Left;
+            int maxDx = Selection.Right - bounds.Right;
+            int minDy = Selection.Top - bounds.Top;
+            int maxDy = Selection.Bottom - bounds.Bottom;
+            if (minDx > maxDx) dx = 0;
+            else dx = Math.Max(minDx, Math.Min(maxDx, dx));
+            if (minDy > maxDy) dy = 0;
+            else dy = Math.Max(minDy, Math.Min(maxDy, dy));
+            Annotation mark = annotations[selectedIndex];
+            mark.From = new Point(moveOrigin.From.X + dx, moveOrigin.From.Y + dy);
+            mark.To = new Point(moveOrigin.To.X + dx, moveOrigin.To.Y + dy);
+            if (moveOrigin.Points != null)
+            {
+                List<Point> moved = new List<Point>(moveOrigin.Points.Count);
+                for (int i = 0; i < moveOrigin.Points.Count; i += 1)
+                {
+                    moved.Add(new Point(moveOrigin.Points[i].X + dx, moveOrigin.Points[i].Y + dy));
+                }
+                mark.Points = moved;
+            }
+            else
+            {
+                mark.Points = null;
+            }
+        }
+
+        private void DrawSelectionOutline(Graphics g, Annotation mark)
+        {
+            Rectangle box = Rectangle.Inflate(MeasureAnnotation(mark), 3, 3);
+            using (Pen halo = new Pen(Color.FromArgb(220, 255, 255, 255), 3f))
+            {
+                halo.LineJoin = System.Drawing.Drawing2D.LineJoin.Round;
+                g.DrawRectangle(halo, box.X, box.Y, box.Width, box.Height);
+            }
+            using (Pen pen = new Pen(Color.FromArgb(240, Accent), 1.4f))
+            {
+                pen.DashStyle = System.Drawing.Drawing2D.DashStyle.Dash;
+                g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
+            }
         }
 
         // ---- inline text editing -------------------------------------------------
@@ -780,15 +1030,9 @@ public static class DshShot
                 }
 
                 g.DrawLine(pen, mark.From, mark.To);
-                double angle = Math.Atan2(mark.To.Y - mark.From.Y, mark.To.X - mark.From.X);
-                double headLength = 15.0;
-                double spread = 0.46;
-                PointF left = new PointF(
-                    (float)(mark.To.X - headLength * Math.Cos(angle - spread)),
-                    (float)(mark.To.Y - headLength * Math.Sin(angle - spread)));
-                PointF right = new PointF(
-                    (float)(mark.To.X - headLength * Math.Cos(angle + spread)),
-                    (float)(mark.To.Y - headLength * Math.Sin(angle + spread)));
+                PointF left;
+                PointF right;
+                GetArrowHead(mark, out left, out right);
                 g.DrawLine(pen, mark.To, left);
                 g.DrawLine(pen, mark.To, right);
             }
@@ -835,6 +1079,10 @@ public static class DshShot
                 g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
                 foreach (Annotation mark in annotations) DrawAnnotation(g, mark);
                 if (pending != null) DrawAnnotation(g, pending);
+                if (selectedIndex >= 0 && selectedIndex < annotations.Count)
+                {
+                    DrawSelectionOutline(g, annotations[selectedIndex]);
+                }
                 g.Restore(clip);
                 g.SmoothingMode = oldSmoothing;
                 g.TextRenderingHint = oldHint;
@@ -894,6 +1142,27 @@ public static class DshShot
             if (editing)
             {
                 if (!Selection.Contains(e.Location)) return;
+                if (tool == ToolMove)
+                {
+                    int hit = HitTestAnnotation(e.Location);
+                    if (hit >= 0)
+                    {
+                        selectedIndex = hit;
+                        movingAnnotation = true;
+                        moveStart = e.Location;
+                        moveOrigin = CloneAnnotation(annotations[hit]);
+                        Cursor = Cursors.SizeAll;
+                    }
+                    else
+                    {
+                        selectedIndex = -1;
+                        movingAnnotation = false;
+                        moveOrigin = null;
+                        Cursor = Cursors.Default;
+                    }
+                    Invalidate();
+                    return;
+                }
                 if (tool == ToolText)
                 {
                     BeginText(e.Location);
@@ -923,6 +1192,12 @@ public static class DshShot
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (movingAnnotation && moveOrigin != null)
+            {
+                MoveSelectedAnnotation(e.Location);
+                Invalidate();
+                return;
+            }
             if (annotating && pending != null)
             {
                 Point point = ClampToSelection(e.Location);
@@ -939,6 +1214,10 @@ public static class DshShot
                 Invalidate();
                 return;
             }
+            if (editing && tool == ToolMove && activeText == null)
+            {
+                Cursor = HitTestAnnotation(e.Location) >= 0 ? Cursors.SizeAll : Cursors.Default;
+            }
             if (!dragging) return;
             int x1 = Math.Min(press.X, e.X);
             int y1 = Math.Min(press.Y, e.Y);
@@ -950,6 +1229,17 @@ public static class DshShot
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (movingAnnotation)
+            {
+                movingAnnotation = false;
+                moveOrigin = null;
+                if (!IsDisposed && activeText == null && tool == ToolMove)
+                {
+                    Cursor = HitTestAnnotation(e.Location) >= 0 ? Cursors.SizeAll : Cursors.Default;
+                }
+                Invalidate();
+                return;
+            }
             if (annotating)
             {
                 annotating = false;

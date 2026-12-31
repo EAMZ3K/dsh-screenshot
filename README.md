@@ -2,10 +2,10 @@
 
 A Windows screenshot plugin for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web UI.
 
-A small **outline-only video camera** button sits beside the model picker in the composer. Clicking it opens a
+A small **outline-only open-scissors** button sits beside the model picker in the composer. Clicking it opens a
 "Capture mode" menu — **Keep current window** or **Hide current window**. Pick one, drag a region over the frozen
 screen, annotate it much like WeChat's screenshot tool (rectangles, ellipses for circling things, arrows, a freehand
-pen and text), confirm, and the edited PNG **lands automatically in the composer draft as a pending attachment**.
+pen and text), drag finished shapes or text to reposition them, confirm, and the edited PNG **lands automatically in the composer draft as a pending attachment**.
 Nothing is sent until you submit the message.
 
 English | [中文](README.zh-CN.md)
@@ -23,7 +23,8 @@ English | [中文](README.zh-CN.md)
   - The mode ticked in the menu is the one used last; the choice is remembered locally. Picking a row applies to
     that capture immediately.
 - **WeChat-style basic annotation**
-  - Tools: rectangle, ellipse (circles/ovals for marking things), arrow, freehand pen and text `T`.
+  - Tools: rectangle, ellipse (circles/ovals for marking things), arrow, freehand pen, text `T`, and move `✥`.
+  - Move: pick `✥`, then drag any finished shape, freehand stroke or text label inside the selection to place it somewhere else. Rectangles, ellipses, arrows, pen strokes and text all move; a drag is clamped to the selection boundary.
   - Colours: red (default), amber, green, blue and white — five in total; new marks use the current colour.
   - Undo: the ↶ toolbar button or `Ctrl+Z`, removing the most recent mark (text included).
   - The region's `width × height` is shown live at its top-left; the toolbar docks below (or above) the selection and
@@ -43,7 +44,7 @@ English | [中文](README.zh-CN.md)
 
 ## Usage
 
-1. Open any conversation and click the **outline camera button** at the bottom-right of the composer, just left of the
+1. Open any conversation and click the **outline open-scissors button** at the bottom-right of the composer, just left of the
    model selector.
 2. In the small card that opens, choose:
    - **Keep current window** — capture the current picture with the DSH window included;
@@ -53,11 +54,12 @@ English | [中文](README.zh-CN.md)
 4. Hold the left mouse button and drag a rectangle, then release. The selection stays in place, enters edit mode and
    shows its size at the top-left along with the annotation toolbar.
 5. Annotate:
-   - Click **▭ / ◯ / ↗ / ✎ / T** to switch between rectangle, ellipse, arrow, freehand pen and text;
+   - Click **▭ / ◯ / ↗ / ✎ / T / ✥** to switch between rectangle, ellipse, arrow, freehand pen, text and move;
    - Click a swatch to pick the ink colour;
    - With `T` active, click inside the selection and type inline. `Enter` (or clicking elsewhere) commits that piece of
      text, after which you can add another; empty text is discarded.
    - Made a mistake? Press `Ctrl+Z` or click ↶ to undo the last mark.
+   - To reposition something already drawn, pick `✥` and drag the shape, stroke or text label inside the selection (the cursor turns into a four-way move pointer over a hit). The selected mark shows a dashed outline while editing; that outline is never baked into the exported PNG.
 6. Click **✓** or press `Enter` to finish and produce the image. Click **✕**, press `Esc`, or right-click to cancel.
    - While typing, `Enter` first commits the text and `Esc` first abandons it; a second press confirms/cancels the
      whole screenshot.
@@ -67,14 +69,14 @@ English | [中文](README.zh-CN.md)
 ## Requirements
 
 - Windows 10 or 11
-- A DeepSeek Harness installation with the Web UI (the desktop app or `dsh web`; this plugin was verified in the real
-  Windows desktop DSH interface)
+- A DeepSeek Harness installation with the Web UI, **0.4.0-rc.2 or later within the 0.4.x line** (the desktop app or
+  `dsh web`; `package.json` declares `engines.dsh: ^0.4.0-rc.2`, verified in the real Windows desktop DSH 0.4.0-rc.2 interface)
 - `pnpm` on `PATH` when installing through the DSH plugin manager (the installer uses it internally)
 - No npm dependencies and no build step in the plugin; it runs on the built-in Windows PowerShell 5.1
 
 ## Install
 
-The `main` branch of this repository is the installable source (`package.json` version `0.4.0`, package name
+The `main` branch of this repository is the installable source (`package.json` version `0.5.0`, package name
 `@local/dsh-screenshot`). Clone it, then install that directory from a DSH session:
 
 ```powershell
@@ -100,7 +102,7 @@ a page refresh picks up anything it did not. The installer links the package int
 | Half | File | Job |
 |---|---|---|
 | Host | `index.js` | Registers `POST /dsh-screenshot/snip` through `webServer` (`application/json`, 8 KB body limit); spawns the PowerShell helper with `hide` taken from the request; validates the helper result and replies `{ ok, dataUrl, width, height, bytes }`; manages temp files, timeout and recovery |
-| Client | `client.js` | Injects a 24 px outline-camera button into `conversation.input.right`; opens a portal menu on click; remembers the last mode; calls the Host; decodes the PNG into a `File` and hands it to the attachment surface via a `DataTransfer` + `drop` event |
+| Client | `client.js` | Injects a 24 px outline open-scissors button into `conversation.input.right`; opens a portal menu on click; remembers the last mode; calls the Host; decodes the PNG into a `File` and hands it to the attachment surface via a `DataTransfer` + `drop` event |
 | Native | `scripts/snip.ps1` + `scripts/DshShot.cs` | Finds the target window by title, hides it when asked and records its handle; grabs and freezes the whole virtual screen; a borderless topmost WinForms veil handles drag-selection, live dimensions, the toolbar, annotation and compositing; writes the PNG on confirm and restores the window in `finally` |
 | Safety net | `scripts/restore.ps1` | Shows the recorded window again if the helper times out or exits abnormally and the Host has to restore it |
 | Self-test | `scripts/selftest-annotations.ps1` | Headless annotation test that loads `DshShot.cs` and drives selection and marks through real window messages |
@@ -145,8 +147,10 @@ to the screen when it finishes.
 
 The annotation stage has its own headless test. It loads the real `DshShot.Selector`, drags a selection with real
 window messages, draws a rectangle, ellipse, arrow and multi-segment freehand stroke, types text in red, blue and
-white (committing with Enter and by clicking away), undoes one stroke, clicks the ✓ button and asserts the composited
-crop contains pixels of all five colours and none of the undone stroke:
+white (committing with Enter and by clicking away), undoes one stroke, switches to the Move tool and drags a
+rectangle, ellipse, arrow, freehand stroke and text one by one, checks that clicking text inside another shape hits
+the text first, and checks that dragging the ellipse far outside clamps it to the selection. It then clicks the ✓
+button and asserts the composited crop contains pixels of all five colours and none of the undone stroke:
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass `
@@ -162,8 +166,9 @@ helper is spawned by the DSH Host process as an ordinary child.
 
 - Windows only; captures the virtual screen as one surface (multi-monitor selections work, but different per-monitor
   DPIs are flattened onto one coordinate plane).
-- Deliberately basic annotation only: rectangle, ellipse, arrow, pen, text, five colours and undo. **No OCR / text
-  recognition**, and no mosaic, blur, scrolling capture or stroke replay.
+- Deliberately basic annotation only: rectangle, ellipse, arrow, pen, text, five colours, undo and dragging existing
+  annotations to reposition them (resize/rotate are not included yet). **No OCR / text recognition**, and no mosaic,
+  blur, scrolling capture or stroke replay.
 - The picture is frozen the moment the selection stage opens; changes on screen while dragging or annotating are not
   included.
 - One capture at a time; the button is disabled during a capture until it is confirmed, cancelled or times out.

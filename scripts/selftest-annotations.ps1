@@ -1,8 +1,10 @@
-﻿# Programmatic self-test for the annotation stage of DshShot.Selector.
+# Programmatic self-test for the annotation stage of DshShot.Selector.
 # Drives the real message pipeline (SendMessage with WM_LBUTTON*) so the test
 # exercises the same code a mouse does, then clicks the toolbar buttons and
 # inspects the composited result: shapes in red, a freehand stroke, a red text
-# label and a blue text label, minus one stroke removed by Undo.
+# label and a blue text label, minus one stroke removed by Undo. The Move tool
+# then drags every annotation kind (rectangle, ellipse, arrow, pen, text) and
+# clamps the last drag to the selection.
 #
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File selftest-annotations.ps1 [-OutFile path.png]
 param([string]$OutFile = (Join-Path $env:TEMP 'dsh-screenshot-selftest.png'))
@@ -84,7 +86,7 @@ $timer.Add_Tick({
         $visible = ($form.Controls | Where-Object { $_.Visible -and $_.Name -ne 'text-input' }).Count
         Note ("step1 selection=" + $form.Selection + " editing=" + $editing + " visibleBarControls=" + $visible)
         Assert $editing 'selection should enter editing'
-        Assert ($visible -eq 13) "expected 13 visible bar controls, got $visible"
+        Assert ($visible -eq 14) "expected 14 visible bar controls, got $visible"
         Assert ($form.Selection.Width -eq 300 -and $form.Selection.Height -eq 200) 'selection should be 300x200'
         $rect = FindControl 'tool-rect'
         Assert ($rect.BackColor -eq [System.Drawing.Color]::FromArgb(232, 240, 255)) 'rect tool should be highlighted by default'
@@ -185,6 +187,87 @@ $timer.Add_Tick({
         Draw 140 285 300 285
         $list = Field 'annotations'
         Assert ($list.Count -eq 8 -and $list[7].Color -eq [System.Drawing.Color]::FromArgb(245, 166, 35)) 'amber stroke missing after undo test'
+        ClickTool 'tool-move'
+        Assert ((Field 'tool') -eq 5) 'move tool should be selected'
+        Assert ((FindControl 'tool-move').BackColor -eq [System.Drawing.Color]::FromArgb(232, 240, 255)) 'move tool should be highlighted'
+        Note 'step9 move tool selected'
+      }
+      10 {
+        # Move the rectangle's right edge by (-10, -10).
+        Draw 350 200 340 190
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 0) "rect move: expected selectedIndex 0, got $(Field 'selectedIndex')"
+        Assert ($list[0].From.X -eq 140 -and $list[0].From.Y -eq 140 -and $list[0].To.X -eq 340 -and $list[0].To.Y -eq 240) ("rect should move by -10,-10, got " + $list[0].From + " -> " + $list[0].To)
+        Note ("step10 moved rect to " + $list[0].From + " -> " + $list[0].To)
+      }
+      11 {
+        # Move the topmost amber pen stroke by (-20, -10).
+        Draw 220 285 200 275
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 7) "pen move: expected selectedIndex 7, got $(Field 'selectedIndex')"
+        Assert ($list[7].Points[0].X -eq 120 -and $list[7].Points[0].Y -eq 275) ("pen first point should move, got " + $list[7].Points[0])
+        Assert ($list[7].Points[$list[7].Points.Count - 1].X -eq 280 -and $list[7].Points[$list[7].Points.Count - 1].Y -eq 275) 'pen last point should move'
+        Note ("step11 moved amber pen, first=" + $list[7].Points[0] + " last=" + $list[7].Points[$list[7].Points.Count - 1])
+      }
+      12 {
+        # White text: drag from inside its measured bounds by (+20, +10).
+        Draw 150 124 170 134
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 6) "white text move: expected selectedIndex 6, got $(Field 'selectedIndex')"
+        Assert ($list[6].From.X -eq 150 -and $list[6].From.Y -eq 122) ("white text should move to 150,122, got " + $list[6].From)
+        Assert ($list[6].To -eq $list[6].From) 'text anchor and end should stay together after moving'
+        Note ("step12 moved white text to " + $list[6].From)
+      }
+      13 {
+        # Blue text overlapping the rectangle's left edge: z-order picks the text.
+        Draw 140 225 155 230
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 5) "blue text move: expected selectedIndex 5, got $(Field 'selectedIndex')"
+        Assert ($list[5].From.X -eq 145 -and $list[5].From.Y -eq 220) ("blue text should move to 145,220, got " + $list[5].From)
+        Note ("step13 moved blue text to " + $list[5].From)
+      }
+      14 {
+        # Red text inside the ellipse: the text wins the hit test over the ring.
+        Draw 250 180 260 175
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 4) "red text move: expected selectedIndex 4, got $(Field 'selectedIndex')"
+        Assert ($list[4].From.X -eq 230 -and $list[4].From.Y -eq 165) ("red text should move to 230,165, got " + $list[4].From)
+        Note ("step14 moved red text to " + $list[4].From)
+      }
+      15 {
+        # Red pen: grab one of its vertices and move it by (+10, -5).
+        Draw 180 285 190 280
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 3) "red pen move: expected selectedIndex 3, got $(Field 'selectedIndex')"
+        Assert ($list[3].Points[0].X -eq 150 -and $list[3].Points[0].Y -eq 265) 'red pen first point should move'
+        Assert ($list[3].Points[3].X -eq 190 -and $list[3].Points[3].Y -eq 280) 'red pen grabbed vertex should land on 190,280'
+        Note ("step15 moved red pen, first=" + $list[3].Points[0] + " grabbed=" + $list[3].Points[3])
+      }
+      16 {
+        # Arrow: grab its shaft and move it by (-10, +10).
+        Draw 290 210 280 220
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 2) "arrow move: expected selectedIndex 2, got $(Field 'selectedIndex')"
+        Assert ($list[2].From.X -eq 190 -and $list[2].From.Y -eq 270 -and $list[2].To.X -eq 370 -and $list[2].To.Y -eq 170) ("arrow should move by -10,+10, got " + $list[2].From + " -> " + $list[2].To)
+        Note ("step16 moved arrow to " + $list[2].From + " -> " + $list[2].To)
+      }
+      17 {
+        # Ellipse: grab the ring at its leftmost point and move it by (+15, +10).
+        Draw 160 200 175 210
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 1) "ellipse move: expected selectedIndex 1, got $(Field 'selectedIndex')"
+        Assert ($list[1].From.X -eq 175 -and $list[1].From.Y -eq 170 -and $list[1].To.X -eq 355 -and $list[1].To.Y -eq 250) ("ellipse should move to 175,170 - 355,250, got " + $list[1].From + " -> " + $list[1].To)
+        Note ("step17 moved ellipse to " + $list[1].From + " -> " + $list[1].To)
+      }
+      18 {
+        # Drag the ellipse far past the top-left corner: movement must clamp to the selection.
+        Draw 355 210 20 20
+        $list = Field 'annotations'
+        Assert ((Field 'selectedIndex') -eq 1) 'ellipse should still be selected for the clamp test'
+        Assert ($list[1].From.X -eq 103 -and $list[1].From.Y -eq 103 -and $list[1].To.X -eq 283 -and $list[1].To.Y -eq 183) ("ellipse should clamp at 103,103 - 283,183, got " + $list[1].From + " -> " + $list[1].To)
+        Note ("step18 clamped ellipse to " + $list[1].From + " -> " + $list[1].To)
+      }
+      19 {
         (FindControl 'action-confirm').PerformClick()
       }
     }
